@@ -1,0 +1,64 @@
+# Publica no GitHub Pages SÓ os arquivos do site (html, css, js, imagens, fontes, mídia, json de dados).
+# Código do servidor, SQL, testes, scripts, docs (.md/.pdf/.csv) e configs NÃO vão para o site.
+# (Antes era "deploy from branch", que publicava o repositório inteiro.)
+# Arquivo fora das regras que o site precisa → acrescente em EXTRA (um caminho por linha).
+name: Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Monta o site só com o necessário
+        env:
+          EXTRA: |
+            
+        run: |
+          python3 - <<'PY'
+          import os, re, shutil
+          EXT = {'html','htm','css','js','mjs','png','jpg','jpeg','gif','svg','webp','ico','avif','woff','woff2','ttf','otf','eot','mp3','mp4',
+                 'webm','ogg','wav','m4a','aac','flac','webmanifest','json','txt','xml','wasm','glb','gltf','bin','atlas','fnt','apng','bmp'}
+          EXCL_DIR = re.compile(r'(^|/)(supabase|sql|tests?|scripts|referencias|importar|migrations|node_modules|escopos?|documentos|backup|memory|tools)/')
+          EXCL_NAME = re.compile(r'(^|/)(package(-lock)?\.json|tsconfig[^/]*\.json|deno\.jsonc?|jsconfig\.json|composer\.json|[^/]*\.config\.(js|mjs|ts)|harness\.html|visual\.html|preview\.html)$', re.I)
+          extra = {l.strip().lstrip('/') for l in os.environ.get('EXTRA', '').splitlines() if l.strip()}
+          def publica(f):
+              if f in extra or f == 'CNAME': return True
+              if any(p.startswith(('.', '_')) for p in f.split('/')): return False   # o Jekyll já ignorava
+              if EXCL_DIR.search(f) or EXCL_NAME.search(f): return False
+              nome = f.rsplit('/', 1)[-1]
+              return '.' in nome and nome.rsplit('.', 1)[1].lower() in EXT
+          os.makedirs('_site', exist_ok=True)
+          n = 0
+          for raiz, dirs, arqs in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in ('.git', '_site')]
+              for a in arqs:
+                  f = os.path.relpath(os.path.join(raiz, a), '.')
+                  if publica(f):
+                      os.makedirs(os.path.dirname(os.path.join('_site', f)) or '_site', exist_ok=True)
+                      shutil.copy2(f, os.path.join('_site', f)); n += 1
+          open('_site/.nojekyll', 'w').close()
+          print(f'{n} arquivo(s) publicados')
+          PY
+          find _site -type f | sort
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: _site }
+  # Job separado (modelo oficial do GitHub): no mesmo job o deploy às vezes não acha o artefato recém-enviado.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
